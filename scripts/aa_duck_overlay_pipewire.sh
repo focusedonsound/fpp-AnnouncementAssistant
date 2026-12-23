@@ -15,9 +15,14 @@
 set -Eeuo pipefail
 
 LOG_FILE="${MEDIADIR:-/home/fpp/media}/logs/plugin-fpp-AnnouncementAssistant.log"
-CONFIG_FILE="/home/fpp/media/config/announcementassistant.json"
-STATE_FILE="/home/fpp/media/plugins/fpp-AnnouncementAssistant/state/aa_playing_slot.lock"
-FPP_BASE="http://localhost"
+# The AA_* overrides exist so the script can be tested against a stand-in fppd
+# (tests/); on a real player none are set and the defaults below apply.
+CONFIG_FILE="${AA_CONFIG_FILE:-/home/fpp/media/config/announcementassistant.json}"
+STATE_FILE="${AA_STATE_FILE:-/home/fpp/media/plugins/fpp-AnnouncementAssistant/state/aa_playing_slot.lock}"
+FPP_BASE="${AA_FPP_BASE:-http://localhost}"
+API_TIMEOUT_S="${AA_API_TIMEOUT_S:-10}"
+# "Play Media" is sent once and waited on this long (see the play flow below).
+PLAY_TIMEOUT_S="${AA_PLAY_TIMEOUT_S:-30}"
 SHOW_SLOT=1
 POLL_INTERVAL_S=0.5
 MAX_WAIT_S=180
@@ -67,16 +72,23 @@ normalize_duck() {
 # PLAY/DONE lines in between, and FPP's own Command wrapper always
 # reports "complete" regardless, so neither the log nor the UI ever
 # surfaced that anything had gone wrong.
-api_cmd() {
-    local name="$1"; shift
-    local args_json encoded_name resp attempt
+# One POST of the command, no retry. Prints the reply (empty on timeout/error).
+api_post() {
+    local timeout="$1" name="$2"; shift 2
+    local args_json encoded_name
     args_json="$(python3 -c "import json,sys; print(json.dumps(sys.argv[1:]))" "$@")"
     encoded_name="$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1]))" "$name")"
+    curl -s -m "$timeout" -X POST -H 'Content-Type: application/json' \
+        -d "$args_json" \
+        "${FPP_BASE}/api/command/${encoded_name}" || true
+}
+
+api_cmd() {
+    local name="$1"; shift
+    local resp attempt
 
     for attempt in 1 2 3; do
-        resp="$(curl -s -m 10 -X POST -H 'Content-Type: application/json' \
-            -d "$args_json" \
-            "${FPP_BASE}/api/command/${encoded_name}")"
+        resp="$(api_post "$API_TIMEOUT_S" "$name" "$@")"
         if [[ -n "$resp" ]]; then
             echo "$resp"
             return 0
@@ -89,13 +101,24 @@ api_cmd() {
 }
 
 media_slot_status() {
-    curl -s -m 10 "${FPP_BASE}/api/command/Media%20Slot%20Status"
+    curl -s -m "$API_TIMEOUT_S" "${FPP_BASE}/api/command/Media%20Slot%20Status"
 }
 
 # Returns 0 and prints a free slot number (2-5), or returns 1 if none free.
+#
+# fppd sometimes accepts a request and never answers it (the same query sent
+# a moment later is answered in milliseconds). An empty reply therefore means
+# "unknown", not "every slot is busy": ask again before giving up, so the
+# first announcement after a quiet spell is not dropped with a misleading
+# "no free stream slot" error.
 find_free_slot() {
-    local status
-    status="$(media_slot_status 2>/dev/null || true)"
+    local status attempt
+    for attempt in 1 2 3; do
+        status="$(media_slot_status 2>/dev/null || true)"
+        [[ -n "$status" ]] && break
+        log "WARNING: 'Media Slot Status' returned nothing (attempt ${attempt}/3)"
+        [[ "$attempt" -lt 3 ]] && sleep 1
+    done
     [[ -z "$status" ]] && return 1
     python3 -c "
 import json, sys
@@ -195,8 +218,14 @@ log "DUCK: slot=$SHOW_SLOT -> ${DUCK}%"
 # retries already absorb a transient hiccup, but if it still fails, this
 # must log clearly and exit through the normal trap (which restores show
 # volume) rather than die silently with no indication which step failed.
-if ! RESP="$(api_cmd "Play Media" "$FILE" "1" "0" "$SLOT")"; then
-    log "ERROR: Play Media dispatch failed - announcement will not play, restoring show volume"
+#
+# Sent exactly once and waited on for PLAY_TIMEOUT_S, never re-sent. fppd can
+# accept a request and run it late (seen: ~25s after the client gave up). A
+# re-send would then play the announcement twice, the second time with nobody
+# having asked for it. The calls above are safe to repeat; this one is not.
+RESP="$(api_post "$PLAY_TIMEOUT_S" "Play Media" "$FILE" "1" "0" "$SLOT")"
+if [[ -z "$RESP" ]]; then
+    log "ERROR: Play Media got no answer within ${PLAY_TIMEOUT_S}s - not re-sending (fppd may still run it, and a second request would play it twice); restoring show volume"
     exit 1
 fi
 log "PLAY: dispatched to slot=$SLOT resp=$RESP"
