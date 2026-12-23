@@ -51,5 +51,21 @@ if [[ -z "$FILE" ]]; then
 fi
 
 log "PLAY slot=$SLOT file=$FILE duck=$DUCK"
-# Pass slot as 3rd arg so aa_play.sh can apply per-slot interrupt policy
-exec bash "$PLAY_SCRIPT" "$FILE" "$DUCK" "$SLOT"
+# Hand the announcement to a detached process and return at once.
+#
+# fppd runs this command on one of its HTTP worker threads, and a worker that
+# is busy serves nothing: any request that lands on it waits until this
+# command returns. aa_play.sh sends several requests back to fppd (slot
+# status, duck, Play Media, restore) while it plays, so running it in the
+# foreground for the length of the announcement made some of them stall for
+# 10-35 seconds - dropping or delaying the announcement and, via the retry,
+# sometimes playing it twice. www/trigger.php already starts it this way.
+#
+# Pass slot as 3rd arg so aa_play.sh can apply per-slot interrupt policy.
+# stdin/stdout/stderr are all redirected so fppd is not left waiting on them.
+if command -v setsid >/dev/null 2>&1; then
+    setsid bash "$PLAY_SCRIPT" "$FILE" "$DUCK" "$SLOT" </dev/null >>"$LOGFILE" 2>&1 &
+else
+    nohup bash "$PLAY_SCRIPT" "$FILE" "$DUCK" "$SLOT" </dev/null >>"$LOGFILE" 2>&1 &
+fi
+exit 0
