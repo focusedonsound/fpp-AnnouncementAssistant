@@ -15,9 +15,12 @@
 set -Eeuo pipefail
 
 LOG_FILE="${MEDIADIR:-/home/fpp/media}/logs/plugin-fpp-AnnouncementAssistant.log"
-CONFIG_FILE="/home/fpp/media/config/announcementassistant.json"
-STATE_FILE="/home/fpp/media/plugins/fpp-AnnouncementAssistant/state/aa_playing_slot.lock"
-FPP_BASE="http://localhost"
+# The AA_* overrides exist so the script can be tested against a stand-in fppd
+# (tests/); on a real player none are set and the defaults below apply.
+CONFIG_FILE="${AA_CONFIG_FILE:-/home/fpp/media/config/announcementassistant.json}"
+STATE_FILE="${AA_STATE_FILE:-/home/fpp/media/plugins/fpp-AnnouncementAssistant/state/aa_playing_slot.lock}"
+FPP_BASE="${AA_FPP_BASE:-http://localhost}"
+API_TIMEOUT_S="${AA_API_TIMEOUT_S:-10}"
 SHOW_SLOT=1
 POLL_INTERVAL_S=0.5
 MAX_WAIT_S=180
@@ -74,7 +77,7 @@ api_cmd() {
     encoded_name="$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1]))" "$name")"
 
     for attempt in 1 2 3; do
-        resp="$(curl -s -m 10 -X POST -H 'Content-Type: application/json' \
+        resp="$(curl -s -m "$API_TIMEOUT_S" -X POST -H 'Content-Type: application/json' \
             -d "$args_json" \
             "${FPP_BASE}/api/command/${encoded_name}")"
         if [[ -n "$resp" ]]; then
@@ -89,13 +92,24 @@ api_cmd() {
 }
 
 media_slot_status() {
-    curl -s -m 10 "${FPP_BASE}/api/command/Media%20Slot%20Status"
+    curl -s -m "$API_TIMEOUT_S" "${FPP_BASE}/api/command/Media%20Slot%20Status"
 }
 
 # Returns 0 and prints a free slot number (2-5), or returns 1 if none free.
+#
+# fppd sometimes accepts a request and never answers it (the same query sent
+# a moment later is answered in milliseconds). An empty reply therefore means
+# "unknown", not "every slot is busy": ask again before giving up, so the
+# first announcement after a quiet spell is not dropped with a misleading
+# "no free stream slot" error.
 find_free_slot() {
-    local status
-    status="$(media_slot_status 2>/dev/null || true)"
+    local status attempt
+    for attempt in 1 2 3; do
+        status="$(media_slot_status 2>/dev/null || true)"
+        [[ -n "$status" ]] && break
+        log "WARNING: 'Media Slot Status' returned nothing (attempt ${attempt}/3)"
+        [[ "$attempt" -lt 3 ]] && sleep 1
+    done
     [[ -z "$status" ]] && return 1
     python3 -c "
 import json, sys
