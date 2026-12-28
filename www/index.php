@@ -70,6 +70,22 @@ function loadPlayCounts() {
 }
 $playCounts = loadPlayCounts();
 $today = date('Y-m-d');
+
+// ── Plugin version ────────────────────────────────────────────────────────
+// The VERSION file (bumped on each release, committed with the code) is the
+// source of truth: it is always present in the checkout and shows the clean
+// release number. A git tag is NOT reliable here - `gh release create` makes
+// the tag on GitHub, and a box that already pulled the commit won't fetch
+// that tag on a later no-op pull. Short commit is the last-resort fallback.
+function aaPluginVersion() {
+  $dir = "/home/fpp/media/plugins/fpp-AnnouncementAssistant";
+  $vf = trim((string)@file_get_contents("$dir/VERSION"));
+  if ($vf !== "") return "v" . ltrim($vf, "vV");        // e.g. v1.1.5
+  $git = "git -C " . escapeshellarg($dir) . " -c " . escapeshellarg("safe.directory=*") . " ";
+  $sha = trim((string)@exec($git . "rev-parse --short HEAD 2>/dev/null"));
+  return $sha !== "" ? "git-" . $sha : "unknown";
+}
+$aaVersion = aaPluginVersion();
 ?>
 
 <style>
@@ -119,7 +135,9 @@ $today = date('Y-m-d');
 </style>
 
 <div class="d-flex justify-content-between align-items-center mb-2 aa-page-header">
-  <h2 class="mb-0"><i class="fas fa-fw fa-bullhorn"></i> AA - Announcement Assistant</h2>
+  <h2 class="mb-0"><i class="fas fa-fw fa-bullhorn"></i> AA - Announcement Assistant
+    <small class="aa-version" style="font-size:.5em; font-weight:400; opacity:.65; vertical-align:middle;" title="Installed plugin version"><?php echo htmlspecialchars($aaVersion); ?></small>
+  </h2>
   <div class="d-flex align-items-center gap-2 aa-donate-row">
     <a href="https://github.com/focusedonsound/fpp-AnnouncementAssistant"
        target="_blank" rel="noopener noreferrer"
