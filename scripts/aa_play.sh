@@ -6,7 +6,17 @@ CONFIG_FILE="/home/fpp/media/config/announcementassistant.json"
 STATE_DIR="/home/fpp/media/plugins/fpp-AnnouncementAssistant/state"
 STATE_FILE="${STATE_DIR}/aa_playing.lock"
 COOLDOWN_FILE="${STATE_DIR}/aa_cooldown.ts"
-mkdir -p "$STATE_DIR" 2>/dev/null || true
+# Persistent play-count store. Lives under plugindata/ (FPP's documented
+# per-plugin persistent location) rather than inside the plugins/ checkout,
+# so counts SURVIVE a plugin update/reinstall - the plugins/<name> checkout
+# is wiped and re-cloned on reinstall (and git-clean/branch-switch), which
+# would otherwise reset the season's lifetime totals to zero. Readers fall
+# back to the old in-checkout location until a migration copies it over
+# (fpp_install.sh), so counts never appear to vanish mid-season.
+COUNT_DIR="/home/fpp/media/plugindata/fpp-AnnouncementAssistant"
+COUNT_FILE="${COUNT_DIR}/aa_play_counts.json"
+COUNT_FILE_LEGACY="${STATE_DIR}/aa_play_counts.json"
+mkdir -p "$STATE_DIR" "$COUNT_DIR" 2>/dev/null || true
 
 # This is the one script both real entry points share: the FPP Command API
 # (fppd runs Commands as root) and this plugin's own www/trigger.php "test"
@@ -26,8 +36,8 @@ mkdir -p "$STATE_DIR" 2>/dev/null || true
 # gets repaired too, matching the reporter's own manual fix.
 fix_state_ownership() {
     [[ "$(id -u)" -eq 0 ]] || return 0
-    chown -R fpp:fpp "$STATE_DIR" 2>/dev/null || true
-    chmod -R u+rwX,g+rwX "$STATE_DIR" 2>/dev/null || true
+    chown -R fpp:fpp "$STATE_DIR" "$COUNT_DIR" 2>/dev/null || true
+    chmod -R u+rwX,g+rwX "$STATE_DIR" "$COUNT_DIR" 2>/dev/null || true
 }
 fix_state_ownership
 trap fix_state_ownership EXIT
@@ -181,13 +191,16 @@ log "DONE rc=$RC"
 
 # ── Play count tracking ────────────────────────────────────────────────────
 # Increment today + lifetime count for this slot on successful play.
-COUNT_FILE="/home/fpp/media/plugins/fpp-AnnouncementAssistant/state/aa_play_counts.json"
+# COUNT_FILE / COUNT_FILE_LEGACY are defined at the top of this script.
 if [[ $RC -eq 0 && -n "$SLOT" ]]; then
-    python3 - "$SLOT" "$COUNT_FILE" << 'PYEOF' 2>/dev/null || true
-import json, sys
+    python3 - "$SLOT" "$COUNT_FILE" "$COUNT_FILE_LEGACY" << 'PYEOF' 2>/dev/null || true
+import json, sys, os
 from datetime import date
-slot, path = sys.argv[1], sys.argv[2]
-try:    d = json.load(open(path))
+slot, path, legacy = sys.argv[1], sys.argv[2], sys.argv[3]
+# Seed from the new location if present, else the old in-checkout location
+# (one-time, until fpp_install.sh migrates it); always write the new one.
+src = path if os.path.exists(path) else legacy
+try:    d = json.load(open(src))
 except: d = {}
 if slot not in d:
     d[slot] = {"total": 0, "today": 0, "date": ""}

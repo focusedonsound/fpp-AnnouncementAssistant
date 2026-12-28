@@ -59,7 +59,11 @@ $audioFiles = listAudio("/home/fpp/media/music");
 
 // ── Play counts ───────────────────────────────────────────────────────────
 function loadPlayCounts() {
-  $path = "/home/fpp/media/plugins/fpp-AnnouncementAssistant/state/aa_play_counts.json";
+  // Persistent store under plugindata/ (survives plugin update/reinstall);
+  // fall back to the old in-checkout location until it is migrated.
+  $new = "/home/fpp/media/plugindata/fpp-AnnouncementAssistant/aa_play_counts.json";
+  $old = "/home/fpp/media/plugins/fpp-AnnouncementAssistant/state/aa_play_counts.json";
+  $path = file_exists($new) ? $new : $old;
   if (!file_exists($path)) return [];
   $j = json_decode(@file_get_contents($path), true);
   return is_array($j) ? $j : [];

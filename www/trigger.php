@@ -19,6 +19,31 @@ function jsonOut($status, $message, $extra = []) {
     exit;
 }
 
+// Launch aa_play.sh fully DETACHED from this web request.
+//
+// The player runs for the length of the clip (tens of seconds). Under
+// php-fpm (systemd service, default KillMode=control-group) every process
+// in the request's cgroup is killed the instant the HTTP response returns -
+// which reaps a plain `... &` background child BEFORE it reaches the
+// "Play Media" API call, so the announcement never actually plays even
+// though the UI shows "Triggered" (the request returned OK). setsid puts
+// the player in its own session/process group so it outlives the request;
+// nohup is the fallback where setsid is unavailable. stdin from /dev/null
+// so nothing ties it back to the web server. This mirrors the detachment
+// the FPP-Command entry point (commands/aa_cmd_play.sh) already does.
+function dispatchDetached($script, $argStr, $logFile) {
+    $run = "bash " . escapeshellarg($script)
+         . ($argStr !== "" ? " " . $argStr : "")
+         . " </dev/null >> " . escapeshellarg($logFile) . " 2>&1";
+    $inner = "if command -v setsid >/dev/null 2>&1; then setsid $run & "
+           . "else nohup $run & fi; echo \$!";
+    $cmd = "bash -lc " . escapeshellarg($inner);
+    $out = [];
+    $rc  = 0;
+    exec($cmd, $out, $rc);
+    return [trim($out[0] ?? ""), $rc, $cmd];
+}
+
 function isAudioFile($path) {
     return (bool)preg_match('/\.(wav|mp3|ogg|flac|m4a)$/i', $path);
 }
@@ -82,11 +107,17 @@ if (!file_exists($script)) {
 
 // RESET COUNTS: zero out the play counts file
 if ($action === "reset_counts") {
-    $countFile = "/home/fpp/media/plugins/fpp-AnnouncementAssistant/state/aa_play_counts.json";
+    // Persistent store under plugindata/ (survives plugin update/reinstall).
+    $countDir  = "/home/fpp/media/plugindata/fpp-AnnouncementAssistant";
+    $countFile = "$countDir/aa_play_counts.json";
+    $legacyFile = "/home/fpp/media/plugins/fpp-AnnouncementAssistant/state/aa_play_counts.json";
+    @mkdir($countDir, 0775, true);
     if (@file_put_contents($countFile, "{}") === false) {
         logLine($logFile, "ERROR: could not reset play counts file");
         jsonOut("ERROR", "Could not reset play counts.");
     }
+    // Drop the legacy in-checkout file so it can't resurface as a fallback.
+    if (file_exists($legacyFile)) { @unlink($legacyFile); }
     logLine($logFile, "Play counts reset.");
     jsonOut("OK", "Play counts reset.");
 }
@@ -94,13 +125,7 @@ if ($action === "reset_counts") {
 // STOP: stop any currently playing announcement(s)
 if ($action === "stop") {
     // Optional slot passed from UI; not required for stop-all.
-    $cmd = "bash -lc " . escapeshellarg(
-        "bash " . escapeshellarg($script) . " --stop >> " . escapeshellarg($logFile) . " 2>&1 & echo $!"
-    );
-    $out = [];
-    $rc  = 0;
-    exec($cmd, $out, $rc);
-    $pid = trim($out[0] ?? "");
+    list($pid, $rc, $cmd) = dispatchDetached($script, "--stop", $logFile);
 
     logLine($logFile, "STOP dispatched rc=$rc pid=" . ($pid ?: "n/a") . " cmd=" . $cmd);
 
@@ -146,16 +171,9 @@ $label = isset($btn["label"]) && trim((string)$btn["label"]) !== "" ? $btn["labe
 
 logLine($logFile, "PLAY slot=$slot label=" . json_encode($label) . " file=" . json_encode($file) . " duck=" . json_encode($duck));
 
-// Run background + capture PID
-$cmd = "bash -lc " . escapeshellarg(
-    "bash " . escapeshellarg($script) . " " . escapeshellarg($file) . " " . escapeshellarg($duck) . " " . escapeshellarg((string)$slot) .
-    " >> " . escapeshellarg($logFile) . " 2>&1 & echo $!"
-);
-
-$out = [];
-$rc  = 0;
-exec($cmd, $out, $rc);
-$pid = trim($out[0] ?? "");
+// Run detached + capture PID
+$argStr = escapeshellarg($file) . " " . escapeshellarg($duck) . " " . escapeshellarg((string)$slot);
+list($pid, $rc, $cmd) = dispatchDetached($script, $argStr, $logFile);
 
 logLine($logFile, "PLAY dispatched rc=$rc pid=" . ($pid ?: "n/a") . " cmd=" . $cmd);
 

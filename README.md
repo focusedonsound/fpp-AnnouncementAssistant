@@ -517,7 +517,7 @@ Slot 3: Thank You Donation!    ▓  3 today  /   47 total
 
 - **Today counts** auto-reset at midnight
 - **Lifetime totals** accumulate across the full season
-- Stored in `/home/fpp/media/logs/aa_play_counts.json`
+- Stored in `/home/fpp/media/plugindata/fpp-AnnouncementAssistant/aa_play_counts.json` (persists across plugin updates)
 - Updates happen after every successful play
 
 How many times did you need to ask visitors to stay off the grass this season? Now you'll know. 😄
@@ -722,7 +722,7 @@ PULSE_SERVER=unix:/run/pulse/native pactl set-default-sink <sink-name>
 | `/home/fpp/media/logs/AnnouncementAssistant.log` | Full play / duck / restore log |
 | `/home/fpp/media/logs/aa_playing.lock` | PID lock file — present while announcement plays |
 | `/home/fpp/media/logs/aa_cooldown.ts` | Last-trigger timestamp for cooldown enforcement |
-| `/home/fpp/media/logs/aa_play_counts.json` | Per-slot today/total play counts |
+| `/home/fpp/media/plugindata/fpp-AnnouncementAssistant/aa_play_counts.json` | Per-slot today/total play counts (persists across plugin updates) |
 
 ---
 

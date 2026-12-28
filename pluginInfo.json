@@ -25,7 +25,7 @@
         "about": "household",
         "keptDays": null,
         "canDelete": true,
-        "where": "plugindata/fpp-AnnouncementAssistant/state/aa_play_counts.json"
+        "where": "plugindata/fpp-AnnouncementAssistant/aa_play_counts.json"
       },
       {
         "what": "operational log: timestamp, action, file path, duck %, and the LAN IP that triggered the button",

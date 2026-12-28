@@ -395,6 +395,24 @@ seed_default_config_if_missing() {
   chown -R fpp:fpp "$state_dir" 2>/dev/null || true
   chmod 775 "$state_dir" 2>/dev/null || true
 
+  # Persistent play-count store. plugindata/ survives a plugin update or
+  # reinstall; the plugins/<name> checkout (and its state/ dir) does NOT -
+  # it is wiped and re-cloned, which would reset the season's lifetime
+  # totals. Create it fpp-owned + group-writable (the renderer/web run as
+  # fpp, fppd Commands as root) and one-time migrate any counts left behind
+  # in the old in-checkout location.
+  local plugindata_dir="/home/fpp/media/plugindata/fpp-AnnouncementAssistant"
+  ensure_dir "$plugindata_dir"
+  chown -R fpp:fpp "$plugindata_dir" 2>/dev/null || true
+  chmod 775 "$plugindata_dir" 2>/dev/null || true
+  local old_counts="${state_dir}/aa_play_counts.json"
+  local new_counts="${plugindata_dir}/aa_play_counts.json"
+  if [[ -f "$old_counts" && ! -f "$new_counts" ]]; then
+    cp -a "$old_counts" "$new_counts" 2>/dev/null || true
+    chown fpp:fpp "$new_counts" 2>/dev/null || true
+    log "Migrated play counts to persistent location: $new_counts"
+  fi
+
   if [[ ! -f "$CFG_FILE" ]]; then
     cat > "$CFG_FILE" <<'EOF'
 {

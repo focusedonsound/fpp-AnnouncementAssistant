@@ -1,0 +1,3 @@
+# Runtime state written inside the plugin checkout (never tracked).
+# Persistent data (play counts) lives in /home/fpp/media/plugindata/ instead.
+/state/
